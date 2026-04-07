@@ -43,6 +43,7 @@
 #include "PHY/CODING/nrLDPC_extern.h"
 #include "PHY/CODING/nrLDPC_decoder/nrLDPC_types.h"
 #include "nfapi_nr_interface_scf.h"
+#include "radio/USRP/rfnoc_coding.hpp"
 
 #define MAX_NUM_RU_PER_gNB 8
 #define MAX_PUCCH0_NID 8
@@ -243,6 +244,7 @@ typedef struct {
   /// Flag to indicate that the UL configuration has been handled. Used to remove a stale ULSCH when frame wraps around
   uint8_t handled;
   delay_t delay;
+  uint8_t ack_status;
   ulsch_measurements_gNB ulsch_measurements;
 } NR_gNB_ULSCH_t;
 
@@ -315,7 +317,9 @@ typedef struct {
   uint32_t ulsch_noise_power_tot;
   /// \brief llr values.
   /// - first index: ? [0..1179743] (hard coded)
-  int16_t *llr;
+  void *llr;
+  int16_t *llr16;
+  uint32_t nvar;
   // PTRS symbol index, to be updated every PTRS symbol within a slot.
   uint8_t ptrs_symbol_index;
   /// bit mask of PT-RS ofdm symbol indicies
@@ -552,6 +556,8 @@ typedef struct PHY_VARS_gNB_s {
   int L1_tx_thread_core;
   struct processingData_L1tx *msgDataTx;
   void *scopeData;
+
+  rfnoc_state_t* r;
 } PHY_VARS_gNB;
 
 struct puschSymbolReqId {

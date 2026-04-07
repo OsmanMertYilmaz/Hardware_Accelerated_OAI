@@ -46,7 +46,7 @@
 #include <simde/x86/avx512.h>
 #define USE128BIT
 
-static void nr_pdsch_codeword_scrambling(uint8_t *in, uint32_t size, uint8_t q, uint32_t Nid, uint32_t n_RNTI, uint32_t *out)
+static void __attribute__((unused)) nr_pdsch_codeword_scrambling(uint8_t *in, uint32_t size, uint8_t q, uint32_t Nid, uint32_t n_RNTI, uint32_t *out)
 {
   nr_codeword_scrambling(in, size, q, Nid, n_RNTI, out);
 }
@@ -546,7 +546,7 @@ static inline void do_txdataF(c16_t **txdataF,
     rb += rb_step;
   } // RB loop: while(rb < rel15->rbSize)
 }
-static int do_one_dlsch(unsigned char *input_ptr, PHY_VARS_gNB *gNB, NR_gNB_DLSCH_t *dlsch, int slot)
+static int do_one_dlsch(void *input_ptr, PHY_VARS_gNB *gNB, NR_gNB_DLSCH_t *dlsch, int slot, int dlsch_id)
 {
   const int16_t amp = gNB->TX_AMP;
   NR_DL_FRAME_PARMS *frame_parms = &gNB->frame_parms;
@@ -615,7 +615,16 @@ static int do_one_dlsch(unsigned char *input_ptr, PHY_VARS_gNB *gNB, NR_gNB_DLSC
     start_meas(dlsch_scrambling_stats);
     uint32_t scrambled_output[(encoded_length >> 5) + 4]; // modulator acces by 4 bytes in some cases
     memset(scrambled_output, 0, sizeof(scrambled_output));
-    nr_pdsch_codeword_scrambling(input_ptr, encoded_length, codeWord, rel15->dataScramblingId, rel15->rnti, scrambled_output);
+#if defined(LPI) || defined(OAI_CODING) 
+    nr_pdsch_codeword_scrambling((uint8_t*)input_ptr, 
+                                  encoded_length, 
+                                  codeWord,
+                                  rel15->dataScramblingId,
+                                  rel15->rnti,
+                                  scrambled_output);
+#elif defined(LPIS)
+    memcpy(scrambled_output, input_ptr, ((encoded_length + 31) / 32) * sizeof(uint32_t)); 
+#endif 
 
 #ifdef DEBUG_DLSCH
     printf("PDSCH scrambling:\n");
@@ -824,8 +833,13 @@ void nr_generate_pdsch(processingData_L1tx_t *msgTx, int frame, int slot)
     size_output += ceil_mod(size_output_tb, 64);
   }
 
+#if defined(LPI) || defined(OAI_CODING)  
   unsigned char output[size_output] __attribute__((aligned(64)));
   bzero(output, size_output);
+#elif defined(LPIS)
+  uint32_t output[size_output] __attribute__((aligned(64)));
+  bzero(output, size_output);
+#endif 
 
   start_meas(dlsch_encoding_stats);
   if (nr_dlsch_encoding(gNB,
@@ -840,15 +854,21 @@ void nr_generate_pdsch(processingData_L1tx_t *msgTx, int frame, int slot)
                         toutput,
                         dlsch_rate_matching_stats,
                         dlsch_interleaving_stats,
-                        dlsch_segmentation_stats)
+                        dlsch_segmentation_stats,
+                        size_output)
       == -1) {
     return;
   }
   stop_meas(dlsch_encoding_stats);
 
+#if defined(LPI) || defined(OAI_CODING) 
   unsigned char *output_ptr = output;
+#elif defined(LPIS)
+  uint32_t *output_ptr = output;
+#endif 
+
   for (int dlsch_id = 0; dlsch_id < msgTx->num_pdsch_slot; dlsch_id++) {
-    output_ptr += do_one_dlsch(output_ptr, gNB, msgTx->dlsch[dlsch_id], slot);
+    output_ptr += do_one_dlsch(output_ptr, gNB, msgTx->dlsch[dlsch_id], slot, dlsch_id);
   }
 }
 

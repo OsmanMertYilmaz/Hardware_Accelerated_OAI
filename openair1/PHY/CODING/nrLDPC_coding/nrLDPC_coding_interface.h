@@ -50,7 +50,7 @@
 typedef struct nrLDPC_segment_decoding_parameters_s{
   int E;
   uint8_t R;
-  short *llr;
+  void *llr;
   int16_t *d;
   bool *d_to_be_cleared;
   uint8_t *c;

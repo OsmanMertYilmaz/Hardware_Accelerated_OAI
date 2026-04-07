@@ -226,6 +226,14 @@ extern "C" {
       .i = (int16_t)((a.r * b.i - a.i * b.r) >> Shift)
     };
   }
+    __attribute__((always_inline)) inline c16_t c16MulConj(const c16_t a, const c16_t b)
+  {
+    return (c16_t) {
+      .r = (int16_t)((a.r * b.r + a.i * b.i)),
+      .i = (int16_t)((a.i * b.r - a.r * b.i))
+    };
+  }
+
 
   __attribute__((always_inline)) inline c16_t c16maddShift(const c16_t a, const c16_t b, c16_t c, const int Shift) {
     return (c16_t) {

@@ -167,9 +167,9 @@ else
       }
 
       if (*F>0) {
-        for (k=Kprime>>3; k<(*K)>>3; k++) {
+        for (k=Kprime>>3; k<ceil((float)(*K)/8); k++) {
           output_buffers[r][k] = 0;
-          //printf("r %d filler bits [%d] = %d Kprime %d \n", r,k, output_buffers[r][k], Kprime);
+          // printf("r %d filler bits [%d] = %d Kprime %d \n", r,k, output_buffers[r][k], Kprime);
         }
       }
 

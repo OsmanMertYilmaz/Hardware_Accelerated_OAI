@@ -152,6 +152,7 @@ void nr_rlc_release_entity(int ue_id, logical_chan_id_t channel_id)
       free(ue->srb0->deliver_sdu_data);
       ue->srb0->delete_entity(ue->srb0);
       ue->srb0 = NULL;
+      printf("SRB NULL\n");
     } else
       LOG_E(RLC, "Trying to release a non-established enity with LCID %d\n", channel_id);
   } else {
@@ -246,6 +247,7 @@ mac_rlc_status_resp_t nr_mac_rlc_status_ind(const uint16_t ue_id, const frame_t 
       LOG_W(RLC, "Radio Bearer (channel ID %d) is NULL for UE %d\n", channel_idP, ue_id);
     ret.bytes_in_buffer = 0;
   }
+  //AssertFatal(channel_idP != 0, "Bye...");
 
   nr_rlc_manager_unlock(nr_rlc_ue_manager);
 

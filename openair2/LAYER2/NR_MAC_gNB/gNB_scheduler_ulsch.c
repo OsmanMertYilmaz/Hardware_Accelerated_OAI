@@ -215,6 +215,7 @@ uint8_t decode_ul_mac_sub_pdu_header(uint8_t *pduP, uint8_t *lcid, uint16_t *len
       break;
     default:
       LOG_E(NR_MAC, "LCID %0x not handled yet!\n", *lcid);
+      // AssertFatal(1==0, "Bye...");
       break;
   }
 
@@ -309,11 +310,12 @@ static int nr_process_mac_pdu(instance_t module_idP,
             mac_len,
             pdu_len);
 
-      LOG_E(NR_MAC, "Residual UL MAC PDU: ");
+      LOG_E(NR_MAC, "2 Residual UL MAC PDU: ");
       int print_len = pdu_len > 30 ? 30 : pdu_len; // Only printf 1st - 30nd bytes
       for (int i = 0; i < print_len; i++)
         printf("%02x ", pduP[i]);
       printf("\n");
+      // AssertFatal(1==0, "Bye...");
       return 0;
     }
 
@@ -887,7 +889,7 @@ static void _nr_rx_sdu(const module_id_t gnb_mod_idP,
       UE_scheduling_control->sched_ul_bytes -= sdu_lenP;
       if (UE_scheduling_control->sched_ul_bytes < 0)
         UE_scheduling_control->sched_ul_bytes = 0;
-
+      
       nr_process_mac_pdu(gnb_mod_idP, UE, CC_idP, frameP, slotP, sduP, sdu_lenP, harq_pid);
     } else {
       if (ul_cqi == 0xff || ul_cqi <= 128) {

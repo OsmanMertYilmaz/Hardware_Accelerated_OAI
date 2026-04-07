@@ -64,6 +64,7 @@ void nr_ulsch_compute_llr(int32_t *rxdataF_comp,
       AssertFatal(false, "nr_ulsch_compute_llr: invalid Qm value, symbol = %d, Qm = %d\n",symbol, mod_order);
       break;
   }
+
 }
 
 /*

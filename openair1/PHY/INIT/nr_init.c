@@ -213,9 +213,18 @@ void phy_init_nr_gNB(PHY_VARS_gNB *gNB)
 
     for (int i = 0; i < max_ul_mimo_layers; i++) {
     }
+#ifndef RFNOC_LLR  
     pusch->llr = (int16_t *)malloc16_clear((8 * ((3 * 8 * 6144) + 12))
                                            * sizeof(int16_t)); // [hna] 6144 is LTE and (8*((3*8*6144)+12)) is not clear
     pusch->ul_valid_re_per_slot = (int16_t *)malloc16_clear(sizeof(int16_t) * fp->symbols_per_slot);
+#else 
+    pusch->llr = (int32_t *)malloc32_clear((4 * ((3 * 8 * 6144) + 12))
+                                           * sizeof(int32_t)); // [hna] 6144 is LTE and (8*((3*8*6144)+12)) is not clear                                
+    pusch->ul_valid_re_per_slot = (int16_t *)malloc16_clear(sizeof(int16_t) * fp->symbols_per_slot);
+
+    pusch->llr16 = (int16_t *)malloc16_clear((8 * ((3 * 8 * 6144) + 12))
+                                              * sizeof(int16_t)); // [hna] 6144 is LTE and (8*((3*8*6144)+12)) is not clear
+#endif 
   } // ulsch_id
 }
 
@@ -281,6 +290,7 @@ void phy_free_nr_gNB(PHY_VARS_gNB *gNB)
     free_and_zero(pusch_vars->rxdataF_comp);
 
     free_and_zero(pusch_vars->llr);
+    free_and_zero(pusch_vars->llr16);
   } // ULSCH_id
   free(gNB->pusch_vars);
 
@@ -488,6 +498,7 @@ void init_nr_transport(PHY_VARS_gNB *gNB)
   for (int i = 0; i < gNB->max_nb_pusch; i++) {
     LOG_D(PHY, "Allocating Transport Channel Buffers for ULSCH %d/%d\n", i, gNB->max_nb_pusch);
     gNB->ulsch[i] = new_gNB_ulsch(gNB->max_ldpc_iterations, fp->N_RB_UL);
+    gNB->ulsch[i].ack_status = 1; 
   }
 
   gNB->rx_total_gain_dB=130;

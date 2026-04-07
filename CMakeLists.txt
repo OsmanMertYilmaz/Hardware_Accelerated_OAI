@@ -24,6 +24,7 @@
 cmake_minimum_required (VERSION 3.16)
 project (OpenAirInterface LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
+add_definitions(-D_GLIBCXX_USE_CXX11_ABI=1)
 
 #########################################################
 # Base directories, compatible with legacy OAI building #
@@ -1849,6 +1850,30 @@ add_executable(nr-cuup
   ${NR_PDCP_SRC}
   ${NR_SDAP_SRC}
   )
+
+find_package(Boost REQUIRED COMPONENTS thread system)
+
+add_library(RFNoC_LIB STATIC
+  ${OPENAIR_DIR}/radio/USRP/rfnoc_interface.cpp
+  ${OPENAIR_DIR}/radio/USRP/rfnoc_coding.cpp
+)
+
+target_include_directories(RFNoC_LIB PRIVATE
+  ${OPENAIR_DIR}/radio/USRP
+  ${Boost_INCLUDE_DIRS}
+)
+
+target_link_libraries(RFNoC_LIB PRIVATE
+  uhd
+  ${UHD_LIBRARIES}
+  Boost::thread
+  Boost::system
+)
+
+target_link_libraries(nr-softmodem PRIVATE
+  RFNoC_LIB
+  ${UHD_LIBRARIES}
+)
 
 target_link_libraries(nr-cuup PRIVATE
                       CONFIG_LIB ITTI SCTP_CLIENT

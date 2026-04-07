@@ -69,6 +69,13 @@ static inline void *malloc16_clear( size_t size ) {
   return ptr;
 }
 
+static inline void *malloc32_clear(size_t size) {
+    void *ptr = memalign(64, size + 64); // 64-bayt hizalı ayır
+    DevAssert(ptr);
+    memset(ptr, 0, size);
+    return ptr;
+}
+
 static inline void *calloc_or_fail(size_t nmemb, size_t size)
 {
   void *ptr = calloc(nmemb, size);

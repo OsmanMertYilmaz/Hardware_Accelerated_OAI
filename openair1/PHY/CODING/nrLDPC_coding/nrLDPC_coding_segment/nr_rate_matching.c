@@ -490,6 +490,7 @@ int nr_rate_matching_ldpc_rx(uint32_t Tbslbrm,
   }
 
   uint32_t ind = (index_k0[BG - 1][rvidx] * Ncb / N) * Z;
+  uint32_t first_ind = ind;
   if (Foffset > E) {
     LOG_E(PHY, "nr_rate_matching: invalid parameters (Foffset %d > E %d)\n", Foffset, E);
     return -1;
@@ -509,52 +510,38 @@ int nr_rate_matching_ldpc_rx(uint32_t Tbslbrm,
          rvidx,
          Tbslbrm);
 #endif
-
-  if (clear == 1)
+  
+  // printf("Clear bit is %u...\n", clear);
+  if (clear == 1) {
     memset(d, 0, Ncb * sizeof(int16_t));
-
+  } else {
+    // printf("Clear bit is %u...\n\n", clear);
+  } 
   uint32_t k = 0;
   if (ind < Foffset)
     for (; (ind < Foffset) && (k < E); ind++) {
-#ifdef RM_DEBUG
-      printf("RM_RX k%u Ind %u(before filler): %d (%d)=>", k, ind, d[ind], soft_input[k]);
-#endif
       d[ind] += soft_input[k++];
-#ifdef RM_DEBUG
-      printf("%d\n", d[ind]);
-#endif
     }
+    
   if (ind >= Foffset && ind < Foffset + F)
     ind = Foffset + F;
 
   for (; (ind < Ncb) && (k < E); ind++) {
-#ifdef RM_DEBUG
-    printf("RM_RX k%u Ind %u(after filler) %d (%d)=>", k, ind, d[ind], soft_input[k]);
-#endif
     d[ind] += soft_input[k++];
-#ifdef RM_DEBUG
-    printf("%d\n", d[ind]);
-#endif
   }
 
   while (k < E) {
     for (ind = 0; (ind < Foffset) && (k < E); ind++) {
-#ifdef RM_DEBUG
-      printf("RM_RX k%u Ind %u(before filler) %d(%d)=>", k, ind, d[ind], soft_input[k]);
-#endif
       d[ind] += soft_input[k++];
-#ifdef RM_DEBUG
-      printf("%d\n", d[ind]);
-#endif
+      if (ind+1 == first_ind) {
+        return 0;
+      } 
     }
     for (ind = Foffset + F; (ind < Ncb) && (k < E); ind++) {
-#ifdef RM_DEBUG
-      printf("RM_RX (after filler) k%u Ind: %u (%d)(soft in %d)=>", k, ind, d[ind], soft_input[k]);
-#endif
       d[ind] += soft_input[k++];
-#ifdef RM_DEBUG
-      printf("%d\n", d[ind]);
-#endif
+      if (ind+1 == first_ind) {
+        return 0;
+      } 
     }
   }
   return 0;

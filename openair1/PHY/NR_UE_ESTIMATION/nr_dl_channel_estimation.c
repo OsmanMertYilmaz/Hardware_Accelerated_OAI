@@ -945,6 +945,7 @@ void NFAPI_NR_DMRS_TYPE1_linear_interp(NR_DL_FRAME_PARMS *frame_parms,
 {
   c16_t *dl_ch0 = dl_ch;
   int re_offset = bwp_start_subcarrier % frame_parms->ofdm_symbol_size;
+  printf("frame_parms->ofdm_symbol_size: %d\n", frame_parms->ofdm_symbol_size);
 
   c16_t dl_ls_est[frame_parms->ofdm_symbol_size] __attribute__((aligned(32)));
   memset(dl_ls_est, 0, sizeof(dl_ls_est));
@@ -957,17 +958,20 @@ void NFAPI_NR_DMRS_TYPE1_linear_interp(NR_DL_FRAME_PARMS *frame_parms,
 #ifdef DEBUG_PDSCH
     printf("pilot %3d: pil -> (%6d,%6d), rxF -> (%4d,%4d), ch -> (%4d,%4d) \n", pilot_cnt, pil->r, pil->i, rxF[re_offset].r, rxF[re_offset].i, ch_l.r, ch_l.i);
 #endif
+    // printf("pilot %3d: pil -> (%.4f,%.4f), rxF -> (%.4f,%.4f), ch -> (%.4f,%.4f) \n", pilot_cnt, pil->r / (float)(1 << 15), pil->i / (float)(1 << 15), rxF[re_offset].r / (float)(1 << 15), rxF[re_offset].i / (float)(1 << 15), ch_l.r / (float)(1 << 15), ch_l.i / (float)(1 << 15));
     pil++;
     re_offset = (re_offset + 2) % frame_parms->ofdm_symbol_size;
     c16_t ch_r = c16mulShift(*pil, rxF[re_offset], 15);
 #ifdef DEBUG_PDSCH
     printf("pilot %3d: pil -> (%6d,%6d), rxF -> (%4d,%4d), ch -> (%4d,%4d) \n", pilot_cnt + 1, pil->r, pil->i, rxF[re_offset].r, rxF[re_offset].i, ch_r.r, ch_r.i);
 #endif
+    // printf("pilot %3d: pil -> (%.4f,%.4f), rxF -> (%.4f,%.4f), ch -> (%.4f,%.4f) \n", pilot_cnt + 1, pil->r / (float)(1 << 15), pil->i / (float)(1 << 15), rxF[re_offset].r / (float)(1 << 15), rxF[re_offset].i / (float)(1 << 15), ch_r.r / (float)(1 << 15), ch_r.i / (float)(1 << 15));
     c16_t ch = c16addShift(ch_l, ch_r, 1);
     pil++;
     re_offset = (re_offset + 2) % frame_parms->ofdm_symbol_size;
     for (int k = pilot_cnt << 1; k < (pilot_cnt << 1) + 4; k++) {
       dl_ls_est[k] = ch;
+      // printf("dl_ls_est[%d] -> (%.4f,%.4f)\n", k, dl_ls_est[k].r / (float)(1 << 15), dl_ls_est[k].i / (float)(1 << 15));
     }
   }
 
@@ -976,30 +980,58 @@ void NFAPI_NR_DMRS_TYPE1_linear_interp(NR_DL_FRAME_PARMS *frame_parms,
   int delay_idx = get_delay_idx(delay->est_delay, MAX_DELAY_COMP);
   c16_t *dl_delay_table = frame_parms->delay_table[delay_idx];
 
+  printf("delay_idx: %d | nb_rb_pdsch: %d\n", delay_idx, nb_rb_pdsch);
+  int ii = 0;
   for (int pilot_cnt = 0; pilot_cnt < 6 * nb_rb_pdsch; pilot_cnt++) {
     int k = pilot_cnt << 1;
+    printf("\nk: %d | pilot_cnt: %d\n", k, pilot_cnt);
     c16_t ch = c16mulShift(dl_ls_est[k], dl_delay_table[k], 8);
+    printf("ch -> (%.4f,%.4f), dl_ls -> (%.4f,%.4f), dl_d -> (%.4f,%.4f) \n", ch.r/(float)(1<<15), ch.i/(float)(1<<15), dl_ls_est[k].r / (float)(1 << 15), dl_ls_est[k].i / (float)(1 << 15), dl_delay_table[k].r / (float)(1 << 8), dl_delay_table[k].i / (float)(1 << 8));
+    printf("before\n");
+    for (int i = 0; i < 16; i++) {
+      printf("dl_ch[%d] -> (%.4f,%.4f) ", i+ii, (dl_ch+i)->r / (float)(1 << 15), (dl_ch+i)->i / (float)(1 << 15));
+    } 
+    printf("\n");
     if (pilot_cnt == 0) { // Treat first pilot
       c16multaddVectRealComplex(filt16_ul_p0, &ch, dl_ch, 16);
+      printf("after\n");
+      for (int i = 0; i < 16; i++)
+        printf("dl_ch[%d] -> (%.4f,%.4f) ", i+ii, (dl_ch+i)->r / (float)(1 << 15), (dl_ch+i)->i / (float)(1 << 15));
     } else if (pilot_cnt == 1 || pilot_cnt == 2) {
       c16multaddVectRealComplex(filt16_ul_p1p2, &ch, dl_ch, 16);
+      printf("after\n");
+      for (int i = 0; i < 16; i++)
+        printf("dl_ch[%d] -> (%.4f,%.4f) ", i+ii, (dl_ch+i)->r / (float)(1 << 15), (dl_ch+i)->i / (float)(1 << 15));
     } else if (pilot_cnt == 6 * nb_rb_pdsch - 1) { // Treat last pilot
       c16multaddVectRealComplex(filt16_ul_last, &ch, dl_ch, 16);
+      printf("after\n");
+      for (int i = 0; i < 16; i++)
+        printf("dl_ch[%d] -> (%.4f,%.4f) ", i+ii, (dl_ch+i)->r / (float)(1 << 15), (dl_ch+i)->i / (float)(1 << 15));
     } else { // Treat middle pilots
       c16multaddVectRealComplex(filt16_ul_middle, &ch, dl_ch, 16);
+      printf("after\n");
+      for (int i = 0; i < 16; i++)
+        printf("dl_ch[%d] -> (%.4f,%.4f) ", i+ii, (dl_ch+i)->r / (float)(1 << 15), (dl_ch+i)->i / (float)(1 << 15));
       if (pilot_cnt % 2 == 0) {
-        dl_ch += 4;
+        dl_ch += 4; ii+=4;
       }
     }
   }
+
+
 
   // Revert delay
   dl_ch = dl_ch0;
   int inv_delay_idx = get_delay_idx(-delay->est_delay, MAX_DELAY_COMP);
   c16_t *dl_inv_delay_table = frame_parms->delay_table[inv_delay_idx];
+  // printf("\ndelay_idx: %d | nb_rb_pdsch: %d\n", inv_delay_idx, nb_rb_pdsch);
   for (int k = 0; k < 12 * nb_rb_pdsch; k++) {
+    // printf("k: %d\n", k);
+    // printf("dl_ch -> (%.4f,%.4f), dl_d -> (%.4f,%.4f) \n", dl_ch[k].r / (float)(1 << 15), dl_ch[k].i / (float)(1 << 15), dl_inv_delay_table[k].r / (float)(1 << 15), dl_inv_delay_table[k].i / (float)(1 << 15));
     dl_ch[k] = c16mulShift(dl_ch[k], dl_inv_delay_table[k], 8);
+    printf("dl_ch -> (%.4f,%.4f), dl_d -> (%.4f,%.4f) | ", dl_ch[k].r / (float)(1 << 15), dl_ch[k].i / (float)(1 << 15), dl_ls_est[k].r / (float)(1 << 15), dl_ls_est[k].i / (float)(1 << 15));
     noise_amp2 += c16amp2(c16sub(dl_ls_est[k], dl_ch[k]));
+    printf("noise_amp2 -> (%ld)\n", noise_amp2);
     nest_count++;
   }
 

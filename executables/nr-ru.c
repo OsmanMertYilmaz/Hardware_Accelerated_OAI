@@ -1199,7 +1199,16 @@ void *ru_thread(void *param)
 
     }
     else if (ru->if_south == LOCAL_RF) { // configure RF parameters only
-      ret = openair0_device_load(&ru->rfdevice,&ru->openair0_cfg);
+      if (!IS_SOFTMODEM_RFSIM) {
+        for (int inst = 0; inst < RC.nb_nr_L1_inst; inst++)  {
+          PHY_VARS_gNB *gNB = RC.gNB[inst];
+          gNB->r = rfnoc_init(&ru->rfdevice,&ru->openair0_cfg);
+          ret = 0;
+        } 
+      } else {
+        gNB->r = rfnoc_rfsim_init(&ru->rfdevice,&ru->openair0_cfg);
+        ret = openair0_device_load(&ru->rfdevice,&ru->openair0_cfg);
+      } 
       AssertFatal(ret==0,"Cannot connect to local radio\n");
     }
   }

@@ -38,6 +38,7 @@ void nr_codeword_scrambling(uint8_t *in,
     uint32_t in32 = simde_mm256_movemask_epi8(simde_mm256_slli_epi16(c, 7));
     out[i] = in32 ^ seq[i];
     DEBUG_SCRAMBLING(LOG_D(PHY, "in[%d] %x => %x\n", i, in32, out[i]));
+    LOG_D(PHY, "in[%d] %08X => %08X\n", i, in32, out[i]);
   }
 }
 

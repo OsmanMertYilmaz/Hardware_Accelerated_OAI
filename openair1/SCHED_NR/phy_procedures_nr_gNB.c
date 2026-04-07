@@ -45,6 +45,8 @@
 //#define DEBUG_RXDATA
 //#define SRS_IND_DEBUG
 
+
+
 int beam_index_allocation(int fapi_beam_index, NR_gNB_COMMON *common_vars, int slot, int symbols_per_slot, int bitmap_symbols)
 {
   if (!common_vars->beam_id)
@@ -317,6 +319,14 @@ void phy_procedures_gNB_TX(processingData_L1tx_t *msgTx,
 static int nr_ulsch_procedures(PHY_VARS_gNB *gNB, int frame_rx, int slot_rx, bool *ulsch_to_decode, NR_UL_IND_t *UL_INFO)
 {
   NR_DL_FRAME_PARMS *frame_parms = &gNB->frame_parms;
+  static int mem_select = 0;
+  //  static uint16_t mem_position[NUM_OF_MEMORY] = {0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF}; 
+  //  static uint16_t mem_position[NUM_OF_MEMORY] = {0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF,
+  //                                                 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF,
+  //                                                 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF,
+  //                                                 0xFFFF, 0xFFFF, 0xFFFF, 0xFFFF}; 
+  static uint16_t mem_position[NUM_OF_MEMORY] = { [0 ... NUM_OF_MEMORY-1] = 0xFFFF };
+  static int empty_mem = NUM_OF_MEMORY;
 
   int nb_pusch = 0;
   for (int ULSCH_id = 0; ULSCH_id < gNB->max_nb_pusch; ULSCH_id++) {
@@ -382,8 +392,10 @@ static int nr_ulsch_procedures(PHY_VARS_gNB *gNB, int frame_rx, int slot_rx, boo
   //----------------------------------------------------------
   //--------------------- ULSCH decoding ---------------------
   //----------------------------------------------------------
-
-  int ret_nr_ulsch_decoding = nr_ulsch_decoding(gNB, frame_parms, frame_rx, slot_rx, G, ULSCH_ids, nb_pusch);
+  
+  // printf("\nempty_mem: %d\n", empty_mem);
+  int ret_nr_ulsch_decoding = nr_ulsch_decoding(gNB, frame_parms, frame_rx, slot_rx, G, ULSCH_ids, nb_pusch, mem_select, mem_position, &empty_mem);
+  int mem_flag = 0;
 
   // CRC check per uplink shared channel
   for (pusch_id = 0; pusch_id < nb_pusch; pusch_id++) {
@@ -428,6 +440,22 @@ static int nr_ulsch_procedures(PHY_VARS_gNB *gNB, int frame_rx, int slot_rx, boo
       ulsch->active = false;
       ulsch_harq->round = 0;
       ulsch->last_iteration_cnt = ulsch->max_ldpc_iterations - 1; // Setting to max_ldpc_iterations - 1 is sufficient given that this variable is only used for checking for failure
+      if (!ulsch->ack_status) {
+        for (int i = 1; i <= NUM_OF_MEMORY; i++) {
+          if ((mem_position[i-1] & 0xFF) == ULSCH_id) {
+           mem_position[i-1] = 0xFFFF;
+           empty_mem += 1;
+          } 
+        } 
+      } 
+      if (ulsch_harq->C > 1) {
+        LOG_I(PHY, "ULSCH %d in success\n",ULSCH_id);
+        for (int i = 0; i < NUM_OF_MEMORY; i++) {  
+          printf("mem_position[%d]: %04X, ", i, mem_position[i]);
+        } 
+        printf("\n");
+      } 
+      ulsch->ack_status = 1;
     } else {
       LOG_D(PHY,
             "[gNB %d] ULSCH: Setting NAK for SFN/SF %d/%d (pid %d, ndi %d, status %d, round %d, RV %d, prb_start %d, prb_size %d, "
@@ -446,8 +474,33 @@ static int nr_ulsch_procedures(PHY_VARS_gNB *gNB, int frame_rx, int slot_rx, boo
       nr_fill_indication(gNB, ulsch->frame, ulsch->slot, ULSCH_id, ulsch->harq_pid, 1, 0, crc, pdu);
       gNBdumpScopeData(gNB, ulsch->slot, ulsch->frame, "ULSCH_NACK");
       ulsch->handled = 1;
-      LOG_D(PHY, "ULSCH %d in error\n",ULSCH_id);
+      LOG_I(PHY, "ULSCH %d in error\n",ULSCH_id);
       ulsch->last_iteration_cnt = ulsch->max_ldpc_iterations; // Setting to max_ldpc_iterations is sufficient given that this variable is only used for checking for failure
+      ulsch->ack_status = 0;
+      for (int i = 1; i <= NUM_OF_MEMORY && !mem_flag; i++) {
+        if ((mem_position[i-1] & 0xFF) == ULSCH_id) {
+          mem_flag = i;
+        } 
+      } 
+      if (!mem_flag && !(empty_mem <= ulsch_harq->C)) {
+        for (uint8_t segment_idx = 0; segment_idx < ulsch_harq->C; segment_idx++) {
+          mem_position[mem_select] = (segment_idx << 8) | ULSCH_id; 
+          if (ulsch_harq->C > 1)
+            printf("mem_position[%d]: %04X | ", mem_select, mem_position[mem_select]);
+          while (mem_position[mem_select] != 0xFFFF)
+            mem_select = (mem_select + 1) % NUM_OF_MEMORY;
+          empty_mem--;
+        } 
+        if (ulsch_harq->C > 1)
+          printf("\n");
+      } 
+      if (ulsch_harq->C > 1) {
+        LOG_I(PHY, "ULSCH %d in error\n",ULSCH_id);
+        for (int i = 0; i < NUM_OF_MEMORY; i++) {  
+          printf("mem_position[%d]: %04X, ", i, mem_position[i]);
+        } 
+        printf("\n");
+      } 
     }
   }
 

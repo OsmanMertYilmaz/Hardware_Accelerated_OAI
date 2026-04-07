@@ -10,6 +10,7 @@
 #include "common/utils/nr/nr_common.h"
 #include <openair1/PHY/TOOLS/phy_scope_interface.h>
 #include "PHY/sse_intrin.h"
+#include "PHY/NR_TRANSPORT/nr_ulsch.h"
 
 #define INVALID_VALUE 255
 
@@ -227,6 +228,7 @@ static void nr_ulsch_channel_level(int size_est,
 
 static void nr_ulsch_channel_compensation(c16_t *rxFext,
                                           c16_t *chFext,
+                                          c16_t *ul_ch_mag,
                                           c16_t *ul_ch_maga,
                                           c16_t *ul_ch_magb,
                                           c16_t *ul_ch_magc,
@@ -264,6 +266,7 @@ static void nr_ulsch_channel_compensation(c16_t *rxFext,
 
   for (int aatx = 0; aatx < nrOfLayers; aatx++) {
     simde__m256i *rxComp_256      = (simde__m256i*)&rxComp[aatx * nb_rx_ant][symbol * buffer_length];
+    simde__m256i *rxF_ch_mag_256 = (simde__m256i*)&ul_ch_mag[aatx * buffer_length];
     simde__m256i *rxF_ch_maga_256 = (simde__m256i*)&ul_ch_maga[aatx * buffer_length];
     simde__m256i *rxF_ch_magb_256 = (simde__m256i*)&ul_ch_magb[aatx * buffer_length];
     simde__m256i *rxF_ch_magc_256 = (simde__m256i*)&ul_ch_magc[aatx * buffer_length];
@@ -281,15 +284,15 @@ static void nr_ulsch_channel_compensation(c16_t *rxFext,
           simde__m256i mag = oai_mm256_smadd(chF_256[i], chF_256[i], output_shift); // |h|^2
           // pack and duplicate
           mag = simde_mm256_packs_epi32(mag, mag);
-          mag = simde_mm256_unpacklo_epi16(mag, mag);
+          rxF_ch_mag_256[i] = simde_mm256_unpacklo_epi16(mag, mag);
 
-          rxF_ch_maga_256[i] = simde_mm256_add_epi16(rxF_ch_maga_256[i], simde_mm256_mulhrs_epi16(mag, QAM_ampa_256));
+          rxF_ch_maga_256[i] = simde_mm256_add_epi16(rxF_ch_maga_256[i], simde_mm256_mulhrs_epi16(rxF_ch_mag_256[i], QAM_ampa_256));
 
           if (mod_order > 4)
-            rxF_ch_magb_256[i] = simde_mm256_add_epi16(rxF_ch_magb_256[i], simde_mm256_mulhrs_epi16(mag, QAM_ampb_256));
+            rxF_ch_magb_256[i] = simde_mm256_add_epi16(rxF_ch_magb_256[i], simde_mm256_mulhrs_epi16(rxF_ch_mag_256[i], QAM_ampb_256));
 
           if (mod_order > 6)
-            rxF_ch_magc_256[i] = simde_mm256_add_epi16(rxF_ch_magc_256[i], simde_mm256_mulhrs_epi16(mag, QAM_ampc_256));
+            rxF_ch_magc_256[i] = simde_mm256_add_epi16(rxF_ch_magc_256[i], simde_mm256_mulhrs_epi16(rxF_ch_mag_256[i], QAM_ampc_256));
         }        
       }
       if (rho != NULL) {
@@ -915,6 +918,25 @@ static uint8_t nr_ulsch_mmse_2layers(NR_DL_FRAME_PARMS *frame_parms,
    return(0);
 }
 
+void scale_constellation(int32_t *rxdataF_comp, 
+                         c16_t *ul_ch_mag,
+                         uint32_t nb_re) 
+{
+  c16_t *rxF   = (c16_t *)rxdataF_comp;
+  for (int i = 0; i < nb_re; i++) {
+    // printf("Mag^2: %d | Before Scale: (%d,%d) | ", ul_ch_mag[i].r, rxF[i].r, rxF[i].i);
+    float scaled_r = (((float)rxF[i].r / ul_ch_mag[i].r) * 16384) ; 
+    if(scaled_r > 32767) scaled_r = 32767 ;  
+    else if (scaled_r < -32767) scaled_r = -32767 ;  
+    rxF[i].r = (int16_t)scaled_r;
+    float scaled_i = (((float)rxF[i].i / ul_ch_mag[i].r) * 16384) ; 
+    if(scaled_i > 32767) scaled_i = 32767 ;  
+    else if (scaled_i < -32767) scaled_i = -32767 ;  
+    rxF[i].i = (int16_t)scaled_i;
+    // printf("After Scale: (%d,%d)\n", rxF[i].r, rxF[i].i);
+  } 
+} 
+
 static void inner_rx(PHY_VARS_gNB *gNB,
                      int ulsch_id,
                      int slot,
@@ -923,7 +945,8 @@ static void inner_rx(PHY_VARS_gNB *gNB,
                      nfapi_nr_pusch_pdu_t *rel15_ul,
                      c16_t **rxF,
                      c16_t **ul_ch,
-                     int16_t **llr,
+                     void **llr,
+                     int16_t **llr_,
                      int soffset,
                      int length,
                      int symbol,
@@ -962,11 +985,13 @@ static void inner_rx(PHY_VARS_gNB *gNB,
     }
   }
   c16_t rho[nb_layer][nb_layer][buffer_length] __attribute__((aligned(32)));
+  c16_t rxF_ch_mag  [nb_layer][buffer_length] __attribute__((aligned(32)));
   c16_t rxF_ch_maga  [nb_layer][buffer_length] __attribute__((aligned(32)));
   c16_t rxF_ch_magb  [nb_layer][buffer_length] __attribute__((aligned(32)));
   c16_t rxF_ch_magc  [nb_layer][buffer_length] __attribute__((aligned(32)));
 
   memset(rho, 0, sizeof(rho));
+  memset(rxF_ch_mag, 0, sizeof(rxF_ch_maga));
   memset(rxF_ch_maga, 0, sizeof(rxF_ch_maga));
   memset(rxF_ch_magb, 0, sizeof(rxF_ch_magb));
   memset(rxF_ch_magc, 0, sizeof(rxF_ch_magc));
@@ -975,6 +1000,7 @@ static void inner_rx(PHY_VARS_gNB *gNB,
 
   nr_ulsch_channel_compensation((c16_t*)rxFext,
                                 (c16_t*)chFext,
+                                (c16_t*)rxF_ch_mag,
                                 (c16_t*)rxF_ch_maga,
                                 (c16_t*)rxF_ch_magb,
                                 (c16_t*)rxF_ch_magc,
@@ -996,7 +1022,7 @@ static void inner_rx(PHY_VARS_gNB *gNB,
                           pusch_vars->ul_valid_re_per_slot[symbol],
                           rel15_ul->qam_mod_order);
     nr_idft(&pusch_vars->rxdataF_comp[0][symbol * buffer_length], pusch_vars->ul_valid_re_per_slot[symbol]);
-  }
+  } 
   if (rel15_ul->pdu_bit_map & PUSCH_PDU_BITMAP_PUSCH_PTRS) {
     nr_pusch_ptrs_processing(gNB,
                              frame_parms,
@@ -1008,6 +1034,12 @@ static void inner_rx(PHY_VARS_gNB *gNB,
     pusch_vars->ul_valid_re_per_slot[symbol] -= pusch_vars->ptrs_re_per_slot;
   }
 
+  pusch_vars->nvar = nvar ; 
+  
+#ifndef RFNOC_LLR  
+
+  int16_t **llrs = (int16_t **)llr; 
+
   if (nb_layer == 2) {
     if (rel15_ul->qam_mod_order <= 6) {
       nr_ulsch_compute_ML_llr(pusch_vars,
@@ -1016,8 +1048,8 @@ static void inner_rx(PHY_VARS_gNB *gNB,
                               (c16_t *)&pusch_vars->rxdataF_comp[nb_rx_ant][symbol * buffer_length],
                               rxF_ch_maga[0],
                               rxF_ch_maga[1],
-                              llr[0],
-                              llr[1],
+                              llrs[0],
+                              llrs[1],
                               rho[0][1],
                               rho[1][0],
                               pusch_vars->ul_valid_re_per_slot[symbol],
@@ -1048,10 +1080,48 @@ static void inner_rx(PHY_VARS_gNB *gNB,
                            (int32_t *)rxF_ch_maga[aatx],
                            (int32_t *)rxF_ch_magb[aatx],
                            (int32_t *)rxF_ch_magc[aatx],
-                           llr[aatx],
+                           llrs[aatx],
                            pusch_vars->ul_valid_re_per_slot[symbol],
                            symbol,
                            rel15_ul->qam_mod_order);
+#else
+  int32_t **llrs = (int32_t **)llr;
+  int16_t **llrs_ = (int16_t **)llr_; 
+
+  if (nb_layer != 2 || rel15_ul->qam_mod_order > 6) {
+    for (int aatx = 0; aatx < nb_layer; aatx++) {
+      nr_ulsch_compute_llr((int32_t *)&pusch_vars->rxdataF_comp[aatx * nb_rx_ant][symbol * buffer_length],
+                           (int32_t *)rxF_ch_maga[aatx],
+                           (int32_t *)rxF_ch_magb[aatx],
+                           (int32_t *)rxF_ch_magc[aatx],
+                           llrs_[aatx],
+                           pusch_vars->ul_valid_re_per_slot[symbol],
+                           symbol,
+                           rel15_ul->qam_mod_order);
+    } 
+  } 
+
+
+  if (rel15_ul->qam_mod_order > 2 && !(nb_layer == 1 && rel15_ul->transform_precoding == transformPrecoder_enabled && rel15_ul->qam_mod_order <= 6)) {
+    for (int aatx = 0; aatx < nb_layer; aatx++) {
+      scale_constellation((int32_t *)&pusch_vars->rxdataF_comp[aatx * nb_rx_ant][symbol * buffer_length],
+                          rxF_ch_mag[aatx],
+                          pusch_vars->ul_valid_re_per_slot[symbol]);
+    } 
+  } 
+
+  if (nb_layer == 2) {
+    memcpy(llrs[0], &pusch_vars->rxdataF_comp[0][symbol * buffer_length], sizeof(int32_t) * pusch_vars->ul_valid_re_per_slot[symbol]);
+    memcpy(llrs[1], &pusch_vars->rxdataF_comp[nb_rx_ant][symbol * buffer_length], sizeof(int32_t) * pusch_vars->ul_valid_re_per_slot[symbol]);
+  } 
+
+  if (nb_layer != 2 || rel15_ul->qam_mod_order > 6) {
+    for (int aatx = 0; aatx < nb_layer; aatx++) {
+      memcpy(llrs[aatx], &pusch_vars->rxdataF_comp[aatx * nb_rx_ant][symbol * buffer_length], sizeof(int32_t) * pusch_vars->ul_valid_re_per_slot[symbol]);
+    } 
+  } 
+
+#endif
 }
 
 typedef struct puschSymbolProc_s {
@@ -1062,17 +1132,22 @@ typedef struct puschSymbolProc_s {
   int slot;
   int startSymbol;
   int numSymbols;
-  int16_t *llr;
+  void *llr;
+  int16_t *llr16;
+  int32_t *maga;
+  int32_t *magb;
+  int32_t *magc;
   int16_t *scramblingSequence;
   uint32_t nvar;
   int beam_nb;
   task_ans_t *ans;
 } puschSymbolProc_t;
 
+
 static void nr_pusch_symbol_processing(void *arg)
 {
   puschSymbolProc_t *rdata=(puschSymbolProc_t*)arg;
-
+  
   PHY_VARS_gNB *gNB = rdata->gNB;
   NR_DL_FRAME_PARMS *frame_parms = rdata->frame_parms;
   nfapi_nr_pusch_pdu_t *rel15_ul = rdata->rel15_ul;
@@ -1084,11 +1159,19 @@ static void nr_pusch_symbol_processing(void *arg)
       continue;
     int soffset = (slot % RU_RX_SLOT_DEPTH) * frame_parms->symbols_per_slot * frame_parms->ofdm_symbol_size;
     int buffer_length = ceil_mod(pusch_vars->ul_valid_re_per_slot[symbol] * NR_NB_SC_PER_RB, 16);
+#ifndef RFNOC_LLR 
     int16_t llrs[rel15_ul->nrOfLayers][ceil_mod(buffer_length * rel15_ul->qam_mod_order, 64)];
     int16_t *llrss[rel15_ul->nrOfLayers];
-    for (int l = 0; l < rel15_ul->nrOfLayers; l++)
+#else 
+    int16_t llrs_[rel15_ul->nrOfLayers][ceil_mod(buffer_length * rel15_ul->qam_mod_order, 64)];
+    int16_t *llrss_[rel15_ul->nrOfLayers];
+    int32_t llrs[rel15_ul->nrOfLayers][ceil_mod(buffer_length, 64)];
+    int32_t *llrss[rel15_ul->nrOfLayers];
+#endif 
+    for (int l = 0; l < rel15_ul->nrOfLayers; l++) {
       llrss[l] = llrs[l];
-
+      llrss_[l] = llrs_[l];
+    } 
     inner_rx(gNB,
              ulsch_id,
              slot,
@@ -1097,7 +1180,8 @@ static void nr_pusch_symbol_processing(void *arg)
              rel15_ul,
              gNB->common_vars.rxdataF[rdata->beam_nb],
              (c16_t **)gNB->pusch_vars[ulsch_id].ul_ch_estimates,
-             llrss,
+             (void **)llrss,
+             llrss_,
              soffset,
              gNB->pusch_vars[ulsch_id].ul_valid_re_per_slot[symbol],
              symbol,
@@ -1105,22 +1189,38 @@ static void nr_pusch_symbol_processing(void *arg)
              rdata->nvar);
 
     int nb_re_pusch = gNB->pusch_vars[ulsch_id].ul_valid_re_per_slot[symbol];
+#ifndef RFNOC_LLR  
     // layer de-mapping
     int16_t *llr_ptr = llrs[0];
     if (rel15_ul->nrOfLayers != 1) {
-      llr_ptr = &rdata->llr[pusch_vars->llr_offset[symbol] * rel15_ul->nrOfLayers];
+      llr_ptr = ((int16_t *)rdata->llr) + pusch_vars->llr_offset[symbol] * rel15_ul->nrOfLayers;
       for (int i = 0; i < (nb_re_pusch); i++)
         for (int l = 0; l < rel15_ul->nrOfLayers; l++)
           for (int m = 0; m < rel15_ul->qam_mod_order; m++)
             llr_ptr[i * rel15_ul->nrOfLayers * rel15_ul->qam_mod_order + l * rel15_ul->qam_mod_order + m] =
                 llrss[l][i * rel15_ul->qam_mod_order + m];
     }
-    // unscrambling
-    int16_t *llr16 = (int16_t*)&rdata->llr[pusch_vars->llr_offset[symbol] * rel15_ul->nrOfLayers];
-    int16_t *s = rdata->scramblingSequence + pusch_vars->llr_offset[symbol] * rel15_ul->nrOfLayers;
+    int16_t *llr_tmp = ((int16_t *)rdata->llr) + pusch_vars->llr_offset[symbol] * rel15_ul->nrOfLayers;
     const int end = nb_re_pusch * rel15_ul->qam_mod_order * rel15_ul->nrOfLayers;
-    for (int i = 0; i < end; i++)
-      llr16[i] = llr_ptr[i] * s[i];
+    memcpy(llr_tmp, llr_ptr, sizeof(int16_t) * end);
+#else 
+    // layer de-mapping
+    int32_t *llr_ptr = llrs[0];
+    if (rel15_ul->nrOfLayers != 1) {
+     llr_ptr = ((int32_t *)rdata->llr) + pusch_vars->llr_offset[symbol] * rel15_ul->nrOfLayers;
+      for (int i = 0; i < (nb_re_pusch); i++)
+        for (int l = 0; l < rel15_ul->nrOfLayers; l++)
+          for (int m = 0; m < rel15_ul->qam_mod_order; m++)
+            llr_ptr[i * rel15_ul->nrOfLayers * rel15_ul->qam_mod_order + l * rel15_ul->qam_mod_order + m] =
+                llrss[l][i * rel15_ul->qam_mod_order + m];
+    }
+    int32_t *llr_tmp = ((int32_t *)rdata->llr) + pusch_vars->llr_offset[symbol] * rel15_ul->nrOfLayers;
+    const int end = nb_re_pusch * rel15_ul->nrOfLayers;
+    memcpy(llr_tmp, llr_ptr, sizeof(int32_t) * end);
+#endif 
+    int16_t *llr16_ptr = llrs_[0];
+    int16_t *llr16_tmp = ((int16_t *)rdata->llr16) + pusch_vars->llr_offset[symbol] * rel15_ul->nrOfLayers;
+    memcpy(llr16_tmp, llr16_ptr, sizeof(int16_t) * end);
   }
 
   // Task running in // completed
@@ -1388,15 +1488,21 @@ int nr_rx_pusch_tp(PHY_VARS_gNB *gNB,
   task_ans_t ans;
   init_task_ans(&ans, loop_iter);
 
-  int sz_arr = 0;
+  int sz_arr = 0; 
   for(uint8_t task_index = 0; task_index < loop_iter; task_index++) {
     int symbol = task_index * numSymbols + rel15_ul->start_symbol_index;
     int res_per_task = 0;
     for (int s = 0; s < numSymbols && s + symbol < end_symbol; s++) {
       pusch_vars->ul_valid_re_per_slot[symbol+s] = get_nb_re_pusch(frame_parms,rel15_ul,symbol+s);
+#ifndef RFNOC_LLR  
       pusch_vars->llr_offset[symbol+s] = ((symbol+s) == rel15_ul->start_symbol_index) ? 
                                          0 : 
                                          pusch_vars->llr_offset[symbol+s-1] + pusch_vars->ul_valid_re_per_slot[symbol+s-1] * rel15_ul->qam_mod_order;
+#else
+      pusch_vars->llr_offset[symbol+s] = ((symbol+s) == rel15_ul->start_symbol_index) ? 
+                                         0 : 
+                                         pusch_vars->llr_offset[symbol+s-1] + pusch_vars->ul_valid_re_per_slot[symbol+s-1];
+#endif 
       res_per_task += pusch_vars->ul_valid_re_per_slot[symbol + s];
     }
     total_res += res_per_task;
@@ -1414,10 +1520,10 @@ int nr_rx_pusch_tp(PHY_VARS_gNB *gNB,
       rdata->numSymbols = task_index == loop_iter - 1 ? rel15_ul->nr_of_symbols - (loop_iter - 1) * numSymbols : numSymbols;
       rdata->ulsch_id = ulsch_id;
       rdata->llr = pusch_vars->llr;
+      rdata->llr16 = pusch_vars->llr16;
       rdata->scramblingSequence = scramblingSequence;
       rdata->nvar = nvar;
       rdata->beam_nb = beam_nb;
-
       if (rel15_ul->pdu_bit_map & PUSCH_PDU_BITMAP_PUSCH_PTRS) {
         nr_pusch_symbol_processing(rdata);
       } else {
